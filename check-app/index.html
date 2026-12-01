@@ -110,6 +110,8 @@ button { cursor: pointer; }
 .bar-track { height: 7px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
 .bar-fill { height: 100%; border-radius: 4px; }
 .delta { font-size: 12px; font-weight: 700; }
+.bar-top > span:first-child { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.bar-top > span:last-child { white-space: nowrap; flex-shrink: 0; }
 
 /* Movimientos */
 .day-head { font-size: 12px; font-weight: 700; color: var(--muted); margin: 18px 4px 8px; display: flex; justify-content: space-between; text-transform: capitalize; }
@@ -411,6 +413,8 @@ html, body { background: var(--bg); }
     <label class="field"><span>Fecha</span><input class="input" id="tx-date" type="date"></label>
     <label class="check-row" id="tx-ref-row"><input type="checkbox" id="tx-isref" onchange="$('tx-ref-field').hidden = !this.checked; $('tx-icat-field').hidden = this.checked"> ↩️ Es devolución o aporte a un gasto</label>
     <label class="field" id="tx-ref-field" hidden><span>¿Devolución o aporte de qué?</span><select class="input" id="tx-ref"></select></label>
+    <label class="check-row" id="tx-inv-row" hidden><input type="checkbox" id="tx-inv" onchange="$('tx-inv-type-field').hidden = !this.checked"> 📈 Agregar a Mis inversiones</label>
+    <label class="field" id="tx-inv-type-field" hidden><span>Tipo de inversión</span><select class="input" id="tx-inv-type"></select></label>
     <label class="check-row" id="tx-tc-row"><input type="checkbox" id="tx-tc"> 💳 Pagado con tarjeta de crédito</label>
     <label class="check-row"><input type="checkbox" id="tx-rendir" onchange="$('tx-trip-field').hidden = !this.checked"> 🧾 Rendir (no cuenta en el balance)</label>
     <label class="field" id="tx-trip-field" hidden><span>Viaje o grupo (opcional)</span><input class="input" id="tx-trip" list="trips" placeholder="Ej: Viaje Asia" autocomplete="off"><datalist id="trips"></datalist></label>
@@ -576,6 +580,8 @@ html, body { background: var(--bg); }
       <label class="field"><span>Monto invertido</span><input class="input num" id="inv-in" inputmode="numeric" oninput="fmtAmountInput(this)" placeholder="$1.000.000"></label>
       <label class="field"><span>Valor actual</span><input class="input num" id="inv-now" inputmode="numeric" oninput="fmtAmountInput(this)" placeholder="$1.050.000"></label>
     </div>
+    <label class="check-row" style="margin-top:4px"><input type="checkbox" id="inv-tx" onchange="$('inv-date-field').hidden = !this.checked"> 💸 Descontar de mi cuenta (gasto en Inversiones)</label>
+    <label class="field" id="inv-date-field" hidden><span>Fecha del gasto</span><input class="input" id="inv-date" type="date"></label>
     <label class="field"><span>Nota (opcional)</span><input class="input" id="inv-note" placeholder="Ej: vence 15/03, tasa 0,45% mensual"></label>
     <div class="btns">
       <button class="btn" type="submit">Guardar</button>
@@ -622,6 +628,13 @@ const INC_RULES = [['Sueldo', /sueldo|remuneraci|n[oó]mina|honorario|liquidaci[
 const PALETTE = ['#34d399', '#fb923c', '#a78bfa', '#facc15', '#22d3ee', '#f472b6', '#f87171', '#94a3b8', '#60a5fa', '#c084fc', '#4ade80', '#fbbf24'];
 const INV_TYPES = { 'Fondo mutuo': '📈', 'Depósito a plazo': '🏦', 'Acciones': '📊', 'ETF': '🌎', 'APV': '🧓', 'Cripto': '🪙', 'Cuenta de ahorro': '🐷', 'Propiedad': '🏠', 'Otro': '💼' };
 let CATS = {}, EXPENSE_CATS = [];
+function isInvCat(name) { const c = state.categories.find(x => x.name === name); return !!c && (c.orig === 'Inversiones' || /^inversi/i.test(c.name)); }
+function invCatName() {   // categoría de gasto para inversiones (la crea si no existe)
+  let c = state.categories.find(x => x.orig === 'Inversiones') || state.categories.find(x => /^inversi/i.test(x.name));
+  if (!c) { c = { name: 'Inversiones', e: '📈', c: '#4ade80', orig: 'Inversiones' }; state.categories.push(c); rebuildCats(); }
+  return c.name;
+}
+function invTx(inv) { return state.transactions.find(t => t.inv != null && String(t.inv) === String(inv.id)); }
 function otrosName() { const o = state.categories.find(c => c.orig === 'Otros'); return o ? o.name : 'Otros'; }
 function rebuildCats() {
   if (!state.categories.some(c => c.orig === 'Otros')) state.categories.push(clone(DEFAULT_CATS[7]));
@@ -943,6 +956,7 @@ function setKind(k) {
   $('tx-ref-row').hidden = k <= 0; $('tx-ref-field').hidden = k <= 0 || !$('tx-isref').checked;
   $('tx-icat-field').hidden = k <= 0 || $('tx-isref').checked; if (k > 0) drawIcats();
   $('tx-tc-row').hidden = k > 0;
+  syncInvRow();
 }
 function fillRefOptions(t) {
   const open = state.receivables.filter(r => !r.paid || (t && String(t.rcv) === String(r.id)));
@@ -954,6 +968,11 @@ function drawCats() {
   $('tx-cats').innerHTML = EXPENSE_CATS.map((c, i) => `<button type="button" class="cat-opt ${c === txCat ? 'on' : ''}" data-i="${i}"><span class="e">${CATS[c].e}</span>${esc(c)}</button>`).join('') + `<button type="button" class="cat-opt" id="tx-cat-edit"><span class="e">✏️</span>Editar</button>`;
   $('tx-cats').querySelectorAll('.cat-opt[data-i]').forEach(b => b.onclick = () => { txCat = EXPENSE_CATS[+b.dataset.i]; catTouched = true; drawCats(); });
   $('tx-cat-edit').onclick = () => { closeSheet('sh-tx'); openCats(); };
+  syncInvRow();
+}
+function syncInvRow() {
+  const show = txKind < 0 && isInvCat(txCat);
+  $('tx-inv-row').hidden = !show; $('tx-inv-type-field').hidden = !show || !$('tx-inv').checked;
 }
 let txIcat = 'Otros ingresos', icatTouched = false;
 function drawIcats() {
@@ -981,6 +1000,9 @@ function editTx(id) {
   $('tx-rendir').checked = !!(t && t.rendir); $('tx-trip').value = t && t.trip || ''; $('tx-trip-field').hidden = !(t && t.rendir);
   $('trips').innerHTML = Array.from(new Set(state.transactions.map(x => x.trip).filter(Boolean))).map(x => `<option value="${esc(x)}">`).join('');
   $('tx-isref').checked = !!(t && t.refund); fillRefOptions(t);
+  const linkedInv = t && t.inv != null ? state.investments.find(v => String(v.id) === String(t.inv)) : null;
+  $('tx-inv').checked = t ? !!linkedInv : true;
+  $('tx-inv-type').innerHTML = Object.keys(INV_TYPES).map(x => `<option ${linkedInv && linkedInv.type === x ? 'selected' : ''}>${esc(x)}</option>`).join('');
   icatTouched = !!(t && t.icat); txIcat = t && isIncome(t) && !t.refund ? icatOf(t) : lastIncName(); $('tx-icat-new').hidden = true;
   $('tx-pend').hidden = !(t && t.pending); if (t && t.pending) $('tx-pend-txt').textContent = t.pending === 'dup' ? 'Posible monto repetido. No cuenta hasta que lo confirmes.' : 'Por revisar: confirma monto y tipo.';
   const tc = t ? catOf(t) : null;
@@ -994,7 +1016,7 @@ function editTx(id) {
 function saveTx() {
   const amt = parseMoney($('tx-amount').value), desc = $('tx-desc').value.trim();
   if (!amt) { toast('Escribe un monto'); return; }
-  const prev = editingTx != null ? findTx(editingTx) : null;
+  const prev = editingTx != null ? findTx(editingTx) : null, prevAmt = prev ? Math.abs(prev.amount) : 0;
   let amount, category, rcv, refund;
   if (txKind > 0) {
     amount = amt; category = 'Ingreso';
@@ -1009,9 +1031,27 @@ function saveTx() {
     refund, rcv, icat: txKind > 0 && !refund ? txIcat : undefined, rendir: rendir || undefined, trip: rendir ? $('tx-trip').value.trim() || undefined : undefined, rendido: rendir && prev && prev.rendido ? true : undefined };
   if (txKind < 0 && catTouched && desc && !splitOf(txCat) && guessCategory(desc) !== txCat) learnedKeys(desc).forEach(k => { if (k) state.learned[k] = txCat; });   // aprende la categoría de este comercio
   if (txKind > 0 && !refund && desc && icatTouched && guessIncome(desc) !== txIcat) learnedKeys(desc).forEach(k => { if (k) state.learnedInc[k] = txIcat; });
-  if (prev) Object.assign(prev, data);
-  else state.transactions.push(Object.assign({ id: newId() }, data));
-  closeSheet('sh-tx'); commit(); toast(editingTx ? 'Movimiento actualizado' : 'Movimiento guardado');
+  const tx = prev ? Object.assign(prev, data) : Object.assign({ id: newId() }, data);
+  if (!prev) state.transactions.push(tx);
+  const invMsg = linkInvestment(tx, prev ? prevAmt : 0);
+  closeSheet('sh-tx'); commit(); toast((editingTx ? 'Movimiento actualizado' : 'Movimiento guardado') + invMsg);
+}
+// Gasto en categoría Inversiones ↔ Mis inversiones
+function linkInvestment(tx, prevAmt) {
+  const inv = tx.inv != null ? state.investments.find(v => String(v.id) === String(tx.inv)) : null;
+  const want = txKind < 0 && isInvCat(tx.category) && $('tx-inv').checked && !tx.pending;
+  if (want && !inv) {
+    const v = { id: newId(), name: tx.desc, type: $('tx-inv-type').value, invested: Math.abs(tx.amount), now: Math.abs(tx.amount), note: '', updated: Date.now() };
+    state.investments.push(v); tx.inv = v.id; return ' · agregado a inversiones';
+  }
+  if (want && inv) {   // ajusta por la diferencia, sin perder la rentabilidad que ya anotaste
+    const d = Math.abs(tx.amount) - prevAmt;
+    inv.invested = Math.max(0, (inv.invested || 0) + d); inv.now = Math.max(0, (inv.now || 0) + d); inv.type = $('tx-inv-type').value; inv.updated = Date.now();
+    return '';
+  }
+  if (!want && inv) { state.investments = state.investments.filter(v => v !== inv); delete tx.inv; return ' · quitado de inversiones'; }
+  if (!want) delete tx.inv;
+  return '';
 }
 function deleteTx() {
   const t = findTx(editingTx); if (!t) return;
@@ -1153,6 +1193,8 @@ function editInvestment(id) {
   $('inv-type').innerHTML = Object.keys(INV_TYPES).map(t => `<option ${x && x.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
   $('inv-title').textContent = x ? 'Editar inversión' : 'Nueva inversión';
   $('inv-name').value = x ? x.name : ''; $('inv-in').value = x ? clp(x.invested || 0) : ''; $('inv-now').value = x ? clp(x.now || 0) : ''; $('inv-note').value = x ? x.note || '' : '';
+  const lt = x ? invTx(x) : null;
+  $('inv-tx').checked = !!lt; $('inv-date').value = lt ? lt.date : todayISO(); $('inv-date-field').hidden = !lt;
   $('inv-del').hidden = !x; openSheet('sh-inv');
 }
 function saveInvestment() {
@@ -1161,8 +1203,16 @@ function saveInvestment() {
   if (!name || !invested) { toast('Completa nombre y monto invertido'); return; }
   if (!now) now = invested;
   const data = { name, type: $('inv-type').value, invested, now, note: $('inv-note').value.trim(), updated: Date.now() };
-  if (editingInv) Object.assign(state.investments.find(v => v.id === editingInv), data); else state.investments.push(Object.assign({ id: newId() }, data));
-  closeSheet('sh-inv'); commit(); toast('Inversión guardada');
+  const old = editingInv ? state.investments.find(v => v.id === editingInv) : null, oldIn = old ? old.invested || 0 : 0;
+  const inv = old ? Object.assign(old, data) : Object.assign({ id: newId() }, data);
+  if (!old) state.investments.push(inv);
+  let lt = invTx(inv), msg = 'Inversión guardada';
+  if ($('inv-tx').checked) {
+    const date = $('inv-date').value || todayISO();
+    if (!lt) { state.transactions.push({ id: newId(), edited: true, date, desc: name, amount: -invested, category: invCatName(), inv: inv.id }); msg += ' · descontada de tu cuenta'; }
+    else { lt.date = date; lt.desc = name; if (invested !== oldIn) lt.amount = -Math.max(0, Math.abs(lt.amount) + invested - oldIn); }
+  } else if (lt) { state.transactions = state.transactions.filter(t => t !== lt); msg += ' · gasto quitado'; }
+  closeSheet('sh-inv'); commit(); toast(msg);
 }
 function deleteInvestment() {
   const x = state.investments.find(v => v.id === editingInv); if (!x) return;
