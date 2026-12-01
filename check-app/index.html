@@ -50,7 +50,7 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 html, body { background: var(--bg); color: var(--text); font-family: var(--font); }
-body { min-height: 100vh; padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); overscroll-behavior-y: none; }
+body { min-height: 100vh; padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px)); overscroll-behavior-y: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
@@ -315,8 +315,8 @@ html, body { background: var(--bg); }
 
     <div class="section"><h2>Este mes viene</h2><button class="link" onclick="go('v-next')">Ver</button></div>
     <div class="grid2">
-      <div class="mini"><div class="s">Suscripciones</div><div class="v num" id="h-subs">$0</div></div>
-      <div class="mini"><div class="s">Cuotas</div><div class="v num" id="h-cuotas">$0</div></div>
+      <button class="mini" onclick="goNext('n-subs')"><span class="s">Suscripciones ›</span><span class="v num" id="h-subs">$0</span></button>
+      <button class="mini" onclick="goNext('n-cuotas')"><span class="s">Cuotas ›</span><span class="v num" id="h-cuotas">$0</span></button>
     </div>
   </section>
 
@@ -772,6 +772,7 @@ function showView(v) {
   renderView(v);
   window.scrollTo(0, 0);
 }
+function goNext(id) { go('v-next'); requestAnimationFrame(() => { const el = $(id); if (el) window.scrollTo({ top: el.getBoundingClientRect().top + scrollY - 90, behavior: 'smooth' }); }); }
 function shiftMonth(n) { const d = new Date(viewMonth.y, viewMonth.m + n, 1); viewMonth = { y: d.getFullYear(), m: d.getMonth() }; render(); }
 
 // ================= Render =================
@@ -904,14 +905,14 @@ function nextCharge(day) {
 }
 function renderNext() {
   const subs = state.recurring.slice().sort((a, b) => nextCharge(a.day) - nextCharge(b.day));
-  $('n-subs').innerHTML = subs.length ? subs.map(r => `<button class="mini" onclick="editRecurring(${r.id})">
+  $('n-subs').innerHTML = subs.length ? subs.map(r => `<button class="mini" onclick="editRecurring('${esc(String(r.id))}')">
     <span style="font-size:22px">${esc(r.icon || '🔁')}</span><span class="t">${esc(r.title)}</span><span class="v num">${clp(r.amount)}</span>
     <span class="s">Próximo: ${nextCharge(r.day).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</span></button>`).join('')
     : '<div class="empty" style="grid-column:1/-1">Sin suscripciones.</div>';
   const active = state.installments;
   $('n-cuotas').innerHTML = active.length ? active.map(i => {
     const done = i.current >= i.totalCuotas;
-    return `<button class="mini" onclick="editInstallment(${i.id})" style="width:100%">
+    return `<button class="mini" onclick="editInstallment('${esc(String(i.id))}')" style="width:100%">
       <span style="display:flex;justify-content:space-between;gap:8px"><span class="t">${esc(i.title)}</span><span class="s">${done ? 'Pagada ✓' : 'Cuota ' + (i.current + 1) + ' de ' + i.totalCuotas}</span></span>
       <span style="display:flex;justify-content:space-between;gap:8px"><span class="v num">${clp(i.cuota)}</span><span class="s num">Falta ${clp(i.cuota * Math.max(0, i.totalCuotas - i.current))}</span></span>
       <span class="progress"><div style="width:${Math.min(100, i.current / i.totalCuotas * 100)}%"></div></span></button>`;
@@ -1095,7 +1096,7 @@ function deleteTx() {
 // ================= Suscripciones =================
 let editingRec = null;
 function editRecurring(id) {
-  const r = id ? state.recurring.find(x => x.id === id) : null; editingRec = r ? r.id : null;
+  const r = id != null ? state.recurring.find(x => String(x.id) === String(id)) : null; editingRec = r ? r.id : null;
   $('rec-title').textContent = r ? 'Editar suscripción' : 'Nueva suscripción';
   $('rec-name').value = r ? r.title : ''; $('rec-amount').value = r ? clp(r.amount) : ''; $('rec-day').value = r ? r.day : ''; $('rec-icon').value = r ? r.icon || '' : ''; $('rec-rendir').checked = !!(r && r.rendir);
   $('rec-del').hidden = !r; openSheet('sh-rec');
@@ -1104,7 +1105,7 @@ function saveRecurring() {
   const title = $('rec-name').value.trim(), amount = parseMoney($('rec-amount').value), day = Math.min(31, Math.max(1, parseInt($('rec-day').value, 10) || 1));
   if (!title || !amount) { toast('Completa nombre y monto'); return; }
   const data = { title, amount, day, icon: $('rec-icon').value.trim() || '🔁', rendir: $('rec-rendir').checked || undefined };
-  if (editingRec) Object.assign(state.recurring.find(x => x.id === editingRec), data); else state.recurring.push(Object.assign({ id: newId() }, data));
+  if (editingRec != null) Object.assign(state.recurring.find(x => x.id === editingRec), data); else state.recurring.push(Object.assign({ id: newId() }, data));
   closeSheet('sh-rec'); commit(); toast('Suscripción guardada');
 }
 function deleteRecurring() { state.recurring = state.recurring.filter(x => x.id !== editingRec); closeSheet('sh-rec'); commit(); toast('Suscripción borrada'); }
@@ -1112,7 +1113,7 @@ function deleteRecurring() { state.recurring = state.recurring.filter(x => x.id 
 // ================= Cuotas =================
 let editingInst = null;
 function editInstallment(id) {
-  const i = id ? state.installments.find(x => x.id === id) : null; editingInst = i ? i.id : null;
+  const i = id != null ? state.installments.find(x => String(x.id) === String(id)) : null; editingInst = i ? i.id : null;
   $('inst-title').textContent = i ? 'Editar cuotas' : 'Nueva compra en cuotas';
   $('inst-name').value = i ? i.title : ''; $('inst-cuota').value = i ? clp(i.cuota) : ''; $('inst-n').value = i ? i.totalCuotas : ''; $('inst-paid').value = i ? i.current : '';
   $('inst-plus').hidden = !i || i.current >= i.totalCuotas; $('inst-del').hidden = !i; openSheet('sh-inst');
@@ -1121,7 +1122,7 @@ function saveInstallment() {
   const title = $('inst-name').value.trim(), cuota = parseMoney($('inst-cuota').value), n = Math.max(1, parseInt($('inst-n').value, 10) || 1), paid = Math.max(0, parseInt($('inst-paid').value, 10) || 0);
   if (!title || !cuota) { toast('Completa nombre y valor de la cuota'); return; }
   const data = { title, cuota, totalCuotas: n, current: Math.min(paid, n) };
-  if (editingInst) Object.assign(state.installments.find(x => x.id === editingInst), data); else state.installments.push(Object.assign({ id: newId() }, data));
+  if (editingInst != null) Object.assign(state.installments.find(x => x.id === editingInst), data); else state.installments.push(Object.assign({ id: newId() }, data));
   closeSheet('sh-inst'); commit(); toast('Cuotas guardadas');
 }
 function payInstallment() { const i = state.installments.find(x => x.id === editingInst); if (!i) return; i.current = Math.min(i.totalCuotas, i.current + 1); closeSheet('sh-inst'); commit(); toast('Cuota ' + i.current + ' de ' + i.totalCuotas + ' pagada'); }
