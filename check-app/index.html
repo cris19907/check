@@ -110,6 +110,7 @@ button { cursor: pointer; }
 .bar-track { height: 7px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
 .bar-fill { height: 100%; border-radius: 4px; }
 .delta { font-size: 12px; font-weight: 700; }
+.sheet { will-change: transform; } button, .tx, .chip, .nav-btn { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .bar-top > span:first-child { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .bar-top > span:last-child { white-space: nowrap; flex-shrink: 0; }
 
@@ -337,7 +338,7 @@ html, body { background: var(--bg); }
 
   <!-- MOVIMIENTOS -->
   <section class="view" id="v-movs" hidden>
-    <div class="search" style="margin-top:4px;"><input class="input" id="q" type="search" placeholder="Buscar comercio (ej: Uber)" oninput="renderMovs()"></div>
+    <div class="search" style="margin-top:4px;"><input class="input" id="q" type="search" placeholder="Buscar comercio (ej: Uber)" oninput="clearTimeout(window.qT); window.qT = setTimeout(renderMovs, 150)"></div>
     <div id="q-sum"></div>
     <div class="chips" id="mov-chips"></div>
     <div id="mov-list"></div>
@@ -743,6 +744,7 @@ function go(v) {
   document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== v);
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('on', b.dataset.v === v || ((v === 'v-cats' || v === 'v-tc' || v === 'v-rendir') && b.dataset.v === 'v-home')));
   $('month-bar').hidden = v === 'v-inv' || v === 'v-next';
+  renderView(v);
   window.scrollTo(0, 0);
 }
 function shiftMonth(n) { const d = new Date(viewMonth.y, viewMonth.m + n, 1); viewMonth = { y: d.getFullYear(), m: d.getMonth() }; render(); }
@@ -751,16 +753,22 @@ function shiftMonth(n) { const d = new Date(viewMonth.y, viewMonth.m + n, 1); vi
 function render() {
   rebuildCats();
   const mn = new Date(viewMonth.y, viewMonth.m, 1).toLocaleDateString('es-CL', { month: 'long', year: 'numeric' }); $('month-name').textContent = mn.charAt(0).toUpperCase() + mn.slice(1);
-  renderHome(); renderMovs(); renderCats(); renderNext(); renderCobrar(); renderInv(); renderTC(); renderRendir(); renderNotes();
+  renderNotes();
+  Object.keys(VIEW_RENDER).forEach(v => dirtyViews.add(v));   // solo dibuja la pantalla que estás viendo; las demás, al abrirlas
+  renderView(currentView);
 }
+const VIEW_RENDER = { 'v-home': renderHome, 'v-movs': renderMovs, 'v-cats': renderCats, 'v-next': () => { renderNext(); renderCobrar(); }, 'v-inv': renderInv, 'v-tc': renderTC, 'v-rendir': renderRendir };
+const dirtyViews = new Set();
+function renderView(v) { if (dirtyViews.has(v) && VIEW_RENDER[v]) { dirtyViews.delete(v); VIEW_RENDER[v](); } }
 
+const DAY_FMT = new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short' });
 function txRow(t) {
   const inc = isIncome(t), c = inc ? { e: (incCat(icatOf(t)) || {}).e || '💰', c: CATS['Ingreso'].c } : CATS[catOf(t)];
   const d = new Date(t.date + 'T12:00:00');
   return `<button class="tx" onclick="editTx('${esc(String(t.id))}')">
     <span class="cat-ico" style="background:${c.c}22">${c.e}</span>
     <span class="tx-body"><span class="tx-title" style="display:block">${esc(t.desc)}</span>
-    <span class="tx-sub" style="display:block">${t.refund ? '↩️ ' : ''}${esc(inc ? icatOf(t) : catOf(t))} · ${d.toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}${t.source === 'correo' ? ' · ✉️' : ''}${t.pending ? '<span class="tag warn">por revisar</span>' : ''}${t.rendir ? '<span class="tag">' + (t.rendido ? 'rendido' : 'rendir') + '</span>' : ''}</span></span>
+    <span class="tx-sub" style="display:block">${t.refund ? '↩️ ' : ''}${esc(inc ? icatOf(t) : catOf(t))} · ${DAY_FMT.format(d)}${t.source === 'correo' ? ' · ✉️' : ''}${t.pending ? '<span class="tag warn">por revisar</span>' : ''}${t.rendir ? '<span class="tag">' + (t.rendido ? 'rendido' : 'rendir') + '</span>' : ''}</span></span>
     <span class="tx-amt num ${t.amount > 0 ? 'pos' : ''}">${signed(t.amount)}</span></button>`;
 }
 
@@ -1266,7 +1274,7 @@ function mergeStates(a, b) {
   out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return out;
 }
-function setState(s) { state = normalize(s); lsSet(LS_DATA, JSON.stringify(state)); takeSnap(); render(); }
+function setState(s) { flushCommit(); state = normalize(s); lsSet(LS_DATA, JSON.stringify(state)); takeSnap(); render(); }
 // Gastos que se dividen (Gastos mamá) generan "por cobrar" solos; las devoluciones los van saldando.
 function syncLinks() {
   state.deleted = state.deleted || {};
@@ -1295,12 +1303,21 @@ function syncLinks() {
   state.receivables = state.receivables.filter(r => !r.tx || splitTx(txById[r.tx]) || r.paid || paidBy[String(r.id)]);
   state.receivables.forEach(r => { const got = paidBy[String(r.id)] || 0; if (got) { r.got = got; r.paid = got >= r.amount; } else if (r.got) { delete r.got; r.paid = false; } });
 }
-function commit() {
+let commitTimer = 0;
+function flushCommit() {
+  if (!commitTimer) return;
+  clearTimeout(commitTimer); commitTimer = 0;
   stampChanges();
   syncLinks();
   stampChanges();
   lsSet(LS_DATA, JSON.stringify(state));
   render();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushCommit(); });
+function commit() {
+  render();   // pantalla al día de inmediato…
+  clearTimeout(commitTimer);
+  commitTimer = setTimeout(() => { commitTimer = 1; flushCommit(); }, 240);   // …y el guardado pesado cuando ya terminó de cerrarse la hoja
   pendingPush = true;
   clearTimeout(saveTimer); saveTimer = setTimeout(push, 700);
 }
@@ -1312,6 +1329,7 @@ async function api(action, extra) {
   return data;
 }
 async function push() {
+  flushCommit();
   if (!config) { setSync('Solo en este teléfono', 'warn'); return; }
   if (!navigator.onLine) { setSync('Sin conexión · se guardará después', 'warn'); return; }
   if (pushing) return pushing;
@@ -1331,6 +1349,7 @@ async function push() {
   return pushing;
 }
 async function pull() {
+  flushCommit();
   if (!config) { setSync('Solo en este teléfono', 'warn'); return; }
   if (!navigator.onLine) { setSync('Sin conexión', 'warn'); return; }
   if (syncing) return; syncing = true;
