@@ -732,14 +732,39 @@ function newId() { return Date.now() + Math.floor(Math.random() * 1000); }
 
 let toastT;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2600); }
-function openSheet(id) { $(id).classList.add('open'); }
-function closeSheet(id) { $(id).classList.remove('open'); }
-document.querySelectorAll('.sheet-bg').forEach(bg => bg.addEventListener('click', e => { if (e.target === bg) bg.classList.remove('open'); }));
+// ===== Botón "atrás" por capas: hoja abierta → se cierra; otra pantalla → vuelve al Inicio; en el Inicio → sale =====
+let histBusy = false, histQueue = [];
+function hist(fn) { if (histBusy) histQueue.push(fn); else fn(); }
+function histBack() { histBusy = true; history.back(); }
+window.addEventListener('popstate', () => {
+  if (histBusy) { histBusy = false; const q = histQueue; histQueue = []; q.forEach(hist); return; }   // retroceso que hicimos nosotros
+  const open = document.querySelectorAll('.sheet-bg.open');
+  if (open.length) { open.forEach(s => s.classList.remove('open')); return; }
+  showView((history.state && history.state.v) || 'v-home');
+});
+function openSheet(id) {
+  $(id).classList.add('open');
+  hist(() => { const st = history.state || {}; if (st.sheet) history.replaceState({ v: st.v, sheet: id }, ''); else history.pushState({ v: st.v, sheet: id }, ''); });
+}
+function closeSheet(id) {
+  $(id).classList.remove('open');
+  hist(() => { if (!document.querySelector('.sheet-bg.open') && history.state && history.state.sheet) histBack(); });
+}
+document.querySelectorAll('.sheet-bg').forEach(bg => bg.addEventListener('click', e => { if (e.target === bg) closeSheet(bg.id); }));
 function confirmAsk(text, label, fn) { $('cf-text').textContent = text; const b = $('cf-ok'); b.textContent = label; b.onclick = () => { closeSheet('sh-confirm'); fn(); }; openSheet('sh-confirm'); }
 
 // ================= Navegación =================
 let currentView = 'v-home';
 function go(v) {
+  showView(v);
+  hist(() => {
+    const st = history.state || {};
+    if (st.sheet) return;
+    if (v === 'v-home') { if (st.v) histBack(); }
+    else if (st.v) history.replaceState({ v }, ''); else history.pushState({ v }, '');
+  });
+}
+function showView(v) {
   currentView = v;
   document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== v);
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('on', b.dataset.v === v || ((v === 'v-cats' || v === 'v-tc' || v === 'v-rendir') && b.dataset.v === 'v-home')));
@@ -1731,6 +1756,7 @@ function confirmImport() {
 // ================= Inicio =================
 takeSnap();
 render();
+if (history.state) history.replaceState(null, '');
 go('v-home');
 pull();
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
